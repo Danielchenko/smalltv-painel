@@ -21,7 +21,7 @@ if not defined PY (
   exit /b 1
 )
 
-if not exist ".instalado" (
+if not exist ".instalado2" (
   echo Primeira vez: instalando o que o painel precisa ^(pode demorar um pouco^)...
   %PY% -m pip install --quiet psutil pillow requests
   if errorlevel 1 (
@@ -31,7 +31,9 @@ if not exist ".instalado" (
   )
   %PY% -m pip install --quiet winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams
   if errorlevel 1 echo Nao foi possivel instalar o suporte a "tocando agora"; essa tela sera ignorada.
-  echo ok> ".instalado"
+  %PY% -m pip install --quiet pystray
+  if errorlevel 1 echo Nao foi possivel instalar o icone da bandeja; o painel vai minimizar na barra de tarefas.
+  echo ok> ".instalado2"
 )
 
 start "" %PYW% SmallTV_Painel.pyw

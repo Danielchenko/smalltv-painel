@@ -44,6 +44,12 @@ if not hasattr(sm, "run_loop"):  # smalltv_monitor.py de uma versao anterior
         "Substitua-o pela versão mais nova (a que acompanha este painel) e abra de novo.")
     sys.exit(1)
 
+try:  # icone na bandeja do sistema (perto do relogio); opcional
+    import pystray
+    from PIL import Image as PILImage, ImageDraw as PILDraw
+except Exception:
+    pystray = None
+
 # chave -> nome mostrado na lista
 LABELS = {
     "pc": "🖥  PC (CPU, RAM, disco, rede)",
@@ -157,6 +163,16 @@ def dark_titlebar(root):
                 hwnd, attr, ctypes.byref(ctypes.c_int(1)), ctypes.sizeof(ctypes.c_int))
     except Exception:
         pass
+
+
+def tray_image(running):
+    """Icone da bandeja: o do programa, com uma bolinha verde quando esta enviando."""
+    base = PILImage.open(os.path.join(HERE, "painel.png")).convert("RGBA").resize((64, 64))
+    if running:
+        d = PILDraw.Draw(base)
+        d.ellipse((38, 38, 62, 62), fill=(8, 10, 16, 255))
+        d.ellipse((42, 42, 58, 58), fill=(80, 220, 130, 255))
+    return base
 
 
 STARTUP_FILE = os.path.join(
@@ -339,7 +355,8 @@ class App:
                        activeforeground="#08111f", bd=0, font=("Segoe UI", 10))
         mb["menu"] = menu
         for key, text in (
-                ("close_minimizes", "Fechar (X) minimiza enquanto estiver enviando"),
+                ("close_minimizes", "Fechar (X) manda para a bandeja, perto do relógio"
+                 if pystray else "Fechar (X) minimiza enquanto estiver enviando"),
                 ("auto_start", "Já iniciar o envio ao abrir o painel"),
                 ("win_startup", "Abrir com o Windows (minimizado)")):
             var = tk.BooleanVar(value=bool(self.cfg[key]))
@@ -347,7 +364,7 @@ class App:
             menu.add_checkbutton(label=text, variable=var,
                                  command=lambda k=key: self.on_option(k))
         menu.add_separator()
-        menu.add_command(label="Minimizar agora", command=self.root.iconify)
+        menu.add_command(label="Esconder janela", command=lambda: self.hide_window())
         menu.add_command(label="Sair do painel", command=self.quit_app)
         mb.pack(side="right")
 
@@ -355,8 +372,13 @@ class App:
         self.on_adjust()
         self.root.after(150, self.poll)
         dark_titlebar(root)
+        self.closing = False
+        self.tray = None
+        self.tray_state = None
+        self.tray_notified = False
+        self.setup_tray()
         if "--minimizado" in sys.argv:
-            root.iconify()
+            self.hide_window()
         if "--minimizado" in sys.argv or self.cfg["auto_start"]:
             self.root.after(800, self.start_sending)  # ja comeca a enviar
 
@@ -480,7 +502,7 @@ class App:
 
     def poll(self):
         try:
-            while True:
+            while not self.closing:
                 ev = self.events.get_nowait()
                 if ev[0] == "log":
                     text = ev[1]
@@ -497,6 +519,8 @@ class App:
                         text=f"{LABELS.get(name, name).split('  ', 1)[-1]} — enviado às "
                              f"{time.strftime('%H:%M:%S')}")
                     self.set_status("ok", "Rodando")
+                elif ev[0] == "tray":
+                    self.on_tray(ev[1])
                 elif ev[0] == "stopped":
                     self.start_btn.config(text="▶  Iniciar", style="Accent.TButton")
                     self.ip_entry.state(["!disabled"])
@@ -504,10 +528,79 @@ class App:
                         self.set_status("idle", "Parado")
         except queue.Empty:
             pass
+        if self.closing:  # fechou durante este ciclo: nao mexe mais nos widgets
+            return
         self.ticks = getattr(self, "ticks", 0) + 1
         if self.ticks % 6 == 1:
             self.update_pomodoro_label()
+            self.update_tray()
         self.root.after(150, self.poll)
+
+    # ---------------- bandeja do sistema ----------------
+    def setup_tray(self):
+        if pystray is None:
+            return
+        try:
+            put = self.events.put
+            menu = pystray.Menu(
+                pystray.MenuItem("Abrir painel", lambda *_: put(("tray", "show")), default=True),
+                pystray.MenuItem(
+                    lambda item: "Parar envio" if self.sending() else "Iniciar envio",
+                    lambda *_: put(("tray", "toggle"))),
+                pystray.MenuItem("Pomodoro: iniciar / pausar", lambda *_: put(("tray", "pomo"))),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Sair", lambda *_: put(("tray", "quit"))))
+            self.tray = pystray.Icon("SmallTV", tray_image(False), "Painel SmallTV", menu)
+            self.tray.run_detached()
+        except Exception:
+            self.tray = None  # sem bandeja: cai no comportamento de minimizar
+
+    def sending(self):
+        return bool(self.thread and self.thread.is_alive())
+
+    def update_tray(self):
+        if not self.tray:
+            return
+        running = self.sending()
+        if running != self.tray_state:
+            self.tray_state = running
+            try:
+                self.tray.icon = tray_image(running)
+                self.tray.title = "Painel SmallTV — " + ("enviando" if running else "parado")
+                self.tray.update_menu()
+            except Exception:
+                pass
+
+    def hide_window(self):
+        if self.tray:
+            self.root.withdraw()
+            if not self.tray_notified:
+                self.tray_notified = True
+                try:
+                    self.tray.notify("O painel continua rodando aqui, perto do relógio. "
+                                     "Clique no ícone para abrir.", "Painel SmallTV")
+                except Exception:
+                    pass
+        else:
+            self.root.iconify()
+
+    def show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+
+    def on_tray(self, action):
+        if action == "show":
+            self.show_window()
+        elif action == "toggle":
+            self.toggle()
+        elif action == "pomo":
+            sm.POMODORO.toggle()
+        elif action == "quit":
+            self.quit_app()
 
     def on_option(self, key):
         value = bool(self.opt_vars[key].get())
@@ -522,15 +615,20 @@ class App:
         save_cfg(self.cfg)
 
     def on_close(self):
-        running = bool(self.thread and self.thread.is_alive())
-        if running and self.cfg.get("close_minimizes", True):
-            self.root.iconify()  # continua enviando, na barra de tarefas
+        if self.cfg.get("close_minimizes", True) and (self.tray or self.sending()):
+            self.hide_window()  # bandeja (ou barra de tarefas, sem pystray)
             return
         self.quit_app()
 
     def quit_app(self):
+        self.closing = True
         if self.stop:
             self.stop.set()
+        if self.tray:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
         self.root.destroy()
 
 

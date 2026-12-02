@@ -35,15 +35,17 @@ Telas sem dados no momento (nada tocando, sem GPU NVIDIA, sem internet) são pul
 
 Para ter um **atalho com o ícone** na Área de Trabalho, dê dois cliques em `Criar_Atalho.bat`.
 
-### Deixar rodando na barra de tarefas
+### Deixar rodando na bandeja (como o Discord)
 
-Minimize com o botão "–" da janela: o envio continua. No menu **⚙ Opções**:
+O painel coloca um ícone perto do relógio (bandeja do sistema; no Windows 11 pode ficar sob a seta ^, e dá para arrastá-lo para fora). Clique nele para abrir a janela, ou use o botão direito: *Abrir painel*, *Iniciar/Parar envio*, *Pomodoro: iniciar/pausar* e *Sair*. A bolinha verde no ícone indica que está enviando.
 
-- **Fechar (X) minimiza enquanto estiver enviando** (ligado por padrão): para sair de verdade, clique em *Parar* e feche, ou use *Sair do painel*;
+No menu **⚙ Opções** da janela:
+
+- **Fechar (X) manda para a bandeja** (ligado por padrão): o painel continua rodando; para sair de verdade use *Sair* no menu da bandeja ou em Opções. Sem a biblioteca `pystray`, o X apenas minimiza para a barra de tarefas enquanto estiver enviando;
 - **Já iniciar o envio ao abrir o painel**;
 - **Abrir com o Windows (minimizado)**: cria `PainelSmallTV.vbs` na pasta Inicializar; desmarcar remove.
 
-Também dá para abrir direto minimizado e enviando com `SmallTV_Painel.pyw --minimizado`. O painel só abre uma cópia por vez.
+Também dá para abrir direto na bandeja e enviando com `SmallTV_Painel.pyw --minimizado`. O painel só abre uma cópia por vez.
 
 Telas, tempo por tela e brilho podem ser alterados com o painel rodando. As preferências ficam em `%APPDATA%\SmallTV\config.json`.
 

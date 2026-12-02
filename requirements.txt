@@ -7,3 +7,6 @@ winrt-Windows.Media.Control
 winrt-Windows.Foundation
 winrt-Windows.Foundation.Collections
 winrt-Windows.Storage.Streams
+
+# opcional: icone na bandeja do sistema (perto do relogio):
+pystray
