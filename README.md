@@ -33,6 +33,8 @@ Telas sem dados no momento (nada tocando, sem GPU NVIDIA, sem internet) são pul
 2. Dê dois cliques em `Abrir_Painel.bat`. Na primeira vez ele instala o Python (via `winget`, se faltar) e as dependências.
 3. Informe o IP do SmallTV (aparece no roteador), adicione/remova/reordene as telas e clique em **Iniciar**.
 
+Para ter um **atalho com o ícone** na Área de Trabalho, dê dois cliques em `Criar_Atalho.bat`.
+
 Telas, tempo por tela e brilho podem ser alterados com o painel rodando. As preferências ficam em `%APPDATA%\SmallTV\config.json`.
 
 ### Linha de comando (opcional)
@@ -42,6 +44,12 @@ pip install -r requirements.txt
 python smalltv_monitor.py --ip 192.168.0.50 --screens pc,relogio --interval 20
 python smalltv_monitor.py --preview     # gera preview_<tela>.png sem o aparelho
 ```
+
+## Ícone
+
+O ícone (`painel.ico` / `painel.png`) é gerado por `tools/make_icon.py` (Pillow): um SmallTV amarelo com um medidor na tela.
+
+![Ícone](docs/icone.png)
 
 ## Como funciona
 

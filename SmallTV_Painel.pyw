@@ -449,8 +449,27 @@ class App:
         self.root.destroy()
 
 
+def set_icon(root):
+    """Icone na barra de titulo e na barra de tarefas (painel.ico no Windows, PNG nos outros)."""
+    try:
+        if os.name != "nt":
+            raise OSError
+        root.iconbitmap(os.path.join(HERE, "painel.ico"))
+    except Exception:
+        try:
+            root._icon = tk.PhotoImage(file=os.path.join(HERE, "painel.png"))
+            root.iconphoto(True, root._icon)
+        except Exception:
+            pass
+
+
 def main():
+    try:  # agrupa na barra de tarefas com o nosso icone (e nao com o do Python)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SmallTV.Painel")
+    except Exception:
+        pass
     root = tk.Tk()
+    set_icon(root)
     try:
         App(root)
         root.mainloop()
