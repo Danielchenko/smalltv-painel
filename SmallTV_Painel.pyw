@@ -1,0 +1,400 @@
+"""
+Painel SmallTV - janela para controlar o GeekMagic SmallTV (Ultra, 240x240).
+
+Escolha o IP, adicione/remova/reordene as telas e clique em Iniciar.
+Telas, intervalo e brilho podem ser mudados com o painel rodando.
+
+Precisa do smalltv_monitor.py na mesma pasta.
+"""
+import ctypes
+import json
+import os
+import queue
+import re
+import sys
+import threading
+import time
+import traceback
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+try:
+    from PIL import ImageTk
+    import smalltv_monitor as sm
+except Exception:  # dependencias faltando: mostra um aviso legivel (pythonw nao tem console)
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showerror(
+        "Painel SmallTV",
+        "Faltam bibliotecas ou o smalltv_monitor.py nao esta na mesma pasta.\n\n"
+        "Abra o 'Abrir_Painel.bat' para instalar tudo automaticamente.\n\n"
+        + traceback.format_exc(limit=1))
+    sys.exit(1)
+
+# chave -> nome mostrado na lista
+LABELS = {
+    "pc": "🖥  PC (CPU, RAM, disco, rede)",
+    "tocando": "🎵  Tocando agora",
+    "gpu": "🎮  GPU NVIDIA",
+    "cotacoes": "💱  Cotações",
+    "relogio": "🕒  Relógio e data",
+}
+
+# paleta (combina com as telas do aparelho)
+BG, CARD, FIELD = "#0f1117", "#181c27", "#0c0e14"
+FG, MUTED, LINE = "#e8ebf4", "#8a93ad", "#2a3042"
+ACCENT, GREEN, YELLOW, RED = "#4f9dff", "#50dc82", "#ffc83c", "#ff5a5a"
+AMBER = "#e9a21f"  # cor do SmallTV da foto
+DEFAULT_CFG = {
+    "ip": "192.168.3.43",
+    "interval": 15,
+    "brightness": 60,
+    "screens": ["pc", "tocando", "gpu", "cotacoes", "relogio"],
+}
+CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "SmallTV")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$")
+
+
+def load_cfg():
+    cfg = dict(DEFAULT_CFG)
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        cfg.update({k: saved[k] for k in DEFAULT_CFG if k in saved})
+        cfg["screens"] = [s for s in cfg["screens"] if s in LABELS]
+    except Exception:
+        pass
+    return cfg
+
+
+def save_cfg(cfg):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+    except Exception:
+        pass
+
+
+def rounded_rect(cv, x0, y0, x1, y1, r, **kw):
+    pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1,
+           x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+    return cv.create_polygon(pts, smooth=True, **kw)
+
+
+def apply_style(root):
+    root.configure(bg=BG)
+    st = ttk.Style()
+    st.theme_use("clam")
+    font = ("Segoe UI", 10)
+    st.configure(".", background=BG, foreground=FG, font=font, borderwidth=0,
+                 focuscolor=BG, troughcolor=FIELD)
+    st.configure("TFrame", background=BG)
+    st.configure("Card.TFrame", background=CARD)
+    st.configure("TLabel", background=BG, foreground=FG)
+    st.configure("Card.TLabel", background=CARD, foreground=FG)
+    st.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9))
+    st.configure("Section.TLabel", background=CARD, foreground=FG, font=("Segoe UI", 10, "bold"))
+    st.configure("Title.TLabel", font=("Segoe UI", 17, "bold"))
+    st.configure("Sub.TLabel", foreground=MUTED)
+    st.configure("Status.TLabel", foreground=FG)
+    st.configure("TEntry", fieldbackground=FIELD, foreground=FG, insertcolor=FG,
+                 bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, padding=6)
+    st.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+           darkcolor=[("focus", ACCENT)], fieldbackground=[("disabled", CARD)],
+           foreground=[("disabled", MUTED)])
+    st.configure("TSpinbox", fieldbackground=FIELD, foreground=FG, insertcolor=FG,
+                 bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, arrowcolor=FG,
+                 background=CARD, padding=4)
+    st.configure("Horizontal.TScale", background=CARD, troughcolor=FIELD,
+                 bordercolor=LINE, lightcolor=ACCENT, darkcolor=ACCENT)
+    st.configure("TButton", background="#262c3d", foreground=FG, padding=(10, 6),
+                 bordercolor="#262c3d", lightcolor="#262c3d", darkcolor="#262c3d")
+    st.map("TButton", background=[("active", "#303852"), ("pressed", "#303852")])
+    st.configure("Accent.TButton", background=ACCENT, foreground="#08111f",
+                 font=("Segoe UI", 11, "bold"), padding=(18, 9),
+                 bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
+    st.map("Accent.TButton", background=[("active", "#78b4ff"), ("pressed", "#78b4ff")])
+    st.configure("Stop.TButton", background=RED, foreground="#240808",
+                 font=("Segoe UI", 11, "bold"), padding=(18, 9),
+                 bordercolor=RED, lightcolor=RED, darkcolor=RED)
+    st.map("Stop.TButton", background=[("active", "#ff7c7c"), ("pressed", "#ff7c7c")])
+
+
+def dark_titlebar(root):
+    """Barra de titulo escura no Windows 10/11 (ignorado em outros sistemas)."""
+    try:
+        root.update()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (Win11 / Win10 antigo)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attr, ctypes.byref(ctypes.c_int(1)), ctypes.sizeof(ctypes.c_int))
+    except Exception:
+        pass
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.cfg = load_cfg()  # dicionario simples: a thread de envio so le daqui
+        self.events = queue.Queue()
+        self.stop = None
+        self.thread = None
+        self.photo = None
+
+        root.title("Painel SmallTV")
+        root.resizable(False, False)
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        apply_style(root)
+
+        main = ttk.Frame(root, padding=(18, 14, 18, 16))
+        main.grid()
+
+        # ---------- cabecalho ----------
+        head = ttk.Frame(main)
+        head.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        ttk.Label(head, text="Painel SmallTV", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(head, text="Escolha o que aparece na telinha do seu GeekMagic",
+                  style="Sub.TLabel").pack(anchor="w")
+
+        # ---------- coluna esquerda: aparelho com a previa ----------
+        left = ttk.Frame(main)
+        left.grid(row=1, column=0, sticky="n", padx=(0, 18))
+        self.canvas = tk.Canvas(left, width=290, height=290, bg=BG, highlightthickness=0)
+        self.canvas.pack()
+        rounded_rect(self.canvas, 4, 4, 286, 286, 30, fill=AMBER)
+        rounded_rect(self.canvas, 17, 17, 273, 273, 14, fill="#050608")
+        self.canvas.create_text(145, 145, text="Parado", fill="#5d667f",
+                                font=("Segoe UI", 13), tags="hint")
+        self.frame_label = ttk.Label(left, text="Prévia do que está no aparelho",
+                                     style="Sub.TLabel", wraplength=280)
+        self.frame_label.pack(pady=(8, 0))
+
+        # ---------- coluna direita ----------
+        right = ttk.Frame(main)
+        right.grid(row=1, column=1, sticky="n")
+
+        # Conexao
+        c1 = ttk.Frame(right, style="Card.TFrame", padding=14)
+        c1.pack(fill="x")
+        ttk.Label(c1, text="Conexão", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(c1, text="IP do SmallTV", style="Card.TLabel").grid(row=1, column=0,
+                                                                     sticky="w", pady=(8, 0))
+        self.ip_var = tk.StringVar(value=self.cfg["ip"])
+        self.ip_entry = ttk.Entry(c1, textvariable=self.ip_var, width=20)
+        self.ip_entry.grid(row=1, column=1, padx=(12, 0), pady=(8, 0), sticky="w")
+
+        # Ajustes
+        c2 = ttk.Frame(right, style="Card.TFrame", padding=14)
+        c2.pack(fill="x", pady=10)
+        ttk.Label(c2, text="Ajustes  (valem na hora)", style="Section.TLabel").grid(
+            row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(c2, text="Tempo por tela", style="Card.TLabel").grid(
+            row=1, column=0, sticky="w", pady=(10, 0))
+        self.interval_var = tk.IntVar(value=int(self.cfg["interval"]))
+        ttk.Spinbox(c2, from_=8, to=300, width=5, textvariable=self.interval_var,
+                    command=self.on_adjust).grid(row=1, column=1, padx=(12, 6),
+                                                 pady=(10, 0), sticky="w")
+        ttk.Label(c2, text="segundos (mín. 8)", style="Muted.TLabel").grid(
+            row=1, column=2, sticky="w", pady=(10, 0))
+        ttk.Label(c2, text="Brilho", style="Card.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(12, 0))
+        self.brt_var = tk.IntVar(value=int(self.cfg["brightness"]))
+        ttk.Scale(c2, from_=0, to=100, variable=self.brt_var, length=190,
+                  command=lambda _=None: self.on_adjust()).grid(
+            row=2, column=1, columnspan=2, padx=(12, 0), pady=(12, 0), sticky="w")
+        self.brt_label = ttk.Label(c2, text="", style="Card.TLabel", width=5, anchor="e")
+        self.brt_label.grid(row=2, column=3, pady=(12, 0), sticky="e")
+        self.interval_var.trace_add("write", lambda *_: self.on_adjust())
+
+        # Telas
+        c3 = ttk.Frame(right, style="Card.TFrame", padding=14)
+        c3.pack(fill="x")
+        ttk.Label(c3, text="Telas", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(c3, text="Disponíveis", style="Muted.TLabel").grid(row=1, column=0,
+                                                                    sticky="w", pady=(8, 3))
+        ttk.Label(c3, text="Ativas — na ordem em que aparecem", style="Muted.TLabel").grid(
+            row=1, column=2, sticky="w", pady=(8, 3))
+        lb_opts = dict(height=6, width=27, exportselection=False, activestyle="none",
+                       bg=FIELD, fg=FG, selectbackground=ACCENT, selectforeground="#08111f",
+                       relief="flat", highlightthickness=1, highlightbackground=LINE,
+                       highlightcolor=ACCENT, borderwidth=0, font=("Segoe UI", 10))
+        self.avail_lb = tk.Listbox(c3, **lb_opts)
+        self.active_lb = tk.Listbox(c3, **lb_opts)
+        self.avail_lb.grid(row=2, column=0)
+        self.active_lb.grid(row=2, column=2)
+        btns = ttk.Frame(c3, style="Card.TFrame")
+        btns.grid(row=2, column=1, padx=10)
+        for text, cmd in (("Adicionar  ›", self.add), ("‹  Remover", self.remove),
+                          ("▲  Subir", lambda: self.move(-1)), ("▼  Descer", lambda: self.move(1))):
+            ttk.Button(btns, text=text, command=cmd, width=11).pack(pady=3)
+        self.avail_lb.bind("<Double-Button-1>", lambda _e: self.add())
+        self.active_lb.bind("<Double-Button-1>", lambda _e: self.remove())
+
+        # ---------- rodape ----------
+        bottom = ttk.Frame(main)
+        bottom.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(16, 0))
+        self.start_btn = ttk.Button(bottom, text="▶  Iniciar", style="Accent.TButton",
+                                    command=self.toggle)
+        self.start_btn.pack(side="left")
+        self.dot = tk.Canvas(bottom, width=14, height=14, bg=BG, highlightthickness=0)
+        self.dot.pack(side="left", padx=(16, 6))
+        self.dot_item = self.dot.create_oval(2, 2, 12, 12, fill=MUTED, outline="")
+        self.status = tk.StringVar()
+        ttk.Label(bottom, textvariable=self.status, style="Status.TLabel",
+                  wraplength=430).pack(side="left")
+        self.set_status("idle", "Parado")
+
+        self.refresh_lists()
+        self.on_adjust()
+        self.root.after(150, self.poll)
+        dark_titlebar(root)
+
+    # ---------------- status ----------------
+    def set_status(self, kind, text):
+        color = {"idle": MUTED, "busy": YELLOW, "ok": GREEN, "warn": YELLOW, "error": RED}[kind]
+        self.dot.itemconfig(self.dot_item, fill=color)
+        self.status.set(text)
+
+    # ---------------- configuracao ----------------
+    def on_adjust(self):
+        if not hasattr(self, "brt_label"):
+            return  # interface ainda sendo montada
+        try:
+            interval = int(self.interval_var.get())
+        except (tk.TclError, ValueError):
+            return
+        self.cfg["interval"] = max(8, min(300, interval))
+        self.cfg["brightness"] = int(float(self.brt_var.get()))
+        self.brt_label.config(text=f"{self.cfg['brightness']}%")
+        save_cfg(self.cfg)
+
+    def refresh_lists(self, select_active=None):
+        self.avail_lb.delete(0, "end")
+        self.active_lb.delete(0, "end")
+        for key in LABELS:
+            if key not in self.cfg["screens"]:
+                self.avail_lb.insert("end", LABELS[key])
+        for key in self.cfg["screens"]:
+            self.active_lb.insert("end", LABELS[key])
+        if select_active is not None and self.cfg["screens"]:
+            self.active_lb.selection_set(max(0, min(select_active, len(self.cfg["screens"]) - 1)))
+        save_cfg(self.cfg)
+
+    def _available_keys(self):
+        return [k for k in LABELS if k not in self.cfg["screens"]]
+
+    def add(self):
+        sel = self.avail_lb.curselection()
+        if not sel:
+            return
+        key = self._available_keys()[sel[0]]
+        self.cfg["screens"].append(key)
+        self.refresh_lists(select_active=len(self.cfg["screens"]) - 1)
+
+    def remove(self):
+        sel = self.active_lb.curselection()
+        if not sel:
+            return
+        del self.cfg["screens"][sel[0]]
+        self.refresh_lists(select_active=sel[0])
+
+    def move(self, delta):
+        sel = self.active_lb.curselection()
+        if not sel:
+            return
+        i, j = sel[0], sel[0] + delta
+        screens = self.cfg["screens"]
+        if 0 <= j < len(screens):
+            screens[i], screens[j] = screens[j], screens[i]
+            self.refresh_lists(select_active=j)
+
+    # ---------------- envio ----------------
+    def toggle(self):
+        if self.thread and self.thread.is_alive():
+            self.stop_sending()
+        else:
+            self.start_sending()
+
+    def start_sending(self):
+        ip = self.ip_var.get().strip()
+        if not IP_RE.match(ip):
+            messagebox.showwarning("IP inválido", "Digite o IP do SmallTV, por exemplo 192.168.3.43")
+            return
+        if not self.cfg["screens"]:
+            messagebox.showwarning("Sem telas", "Adicione pelo menos uma tela em 'Ativas'.")
+            return
+        self.cfg["ip"] = ip
+        save_cfg(self.cfg)
+        self.ip_entry.state(["disabled"])
+        self.start_btn.config(text="■  Parar", style="Stop.TButton")
+        self.set_status("busy", f"Conectando a {ip}...")
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._worker, args=(ip, self.stop), daemon=True)
+        self.thread.start()
+
+    def _worker(self, ip, stop):
+        try:
+            sm.run_loop(ip, lambda: self.cfg, stop,
+                        log=lambda m: self.events.put(("log", m)),
+                        on_frame=lambda n, img: self.events.put(("frame", n, img.copy())))
+        except Exception:
+            self.events.put(("log", "Erro inesperado: " + traceback.format_exc(limit=2)))
+        self.events.put(("stopped",))
+
+    def stop_sending(self):
+        if self.stop:
+            self.stop.set()
+        self.set_status("busy", "Parando...")
+
+    def poll(self):
+        try:
+            while True:
+                ev = self.events.get_nowait()
+                if ev[0] == "log":
+                    text = ev[1]
+                    kind = "error" if text.startswith("Erro") else (
+                        "warn" if text.startswith(("Sem conex", "Nenhuma")) else "ok")
+                    self.set_status(kind, text)
+                elif ev[0] == "frame":
+                    name, img = ev[1], ev[2]
+                    self.photo = ImageTk.PhotoImage(img)
+                    self.canvas.delete("hint")
+                    self.canvas.delete("screen")
+                    self.canvas.create_image(25, 25, anchor="nw", image=self.photo, tags="screen")
+                    self.frame_label.config(
+                        text=f"{LABELS.get(name, name).split('  ', 1)[-1]} — enviado às "
+                             f"{time.strftime('%H:%M:%S')}")
+                    self.set_status("ok", "Rodando")
+                elif ev[0] == "stopped":
+                    self.start_btn.config(text="▶  Iniciar", style="Accent.TButton")
+                    self.ip_entry.state(["!disabled"])
+                    if not self.status.get().startswith("Erro"):
+                        self.set_status("idle", "Parado")
+        except queue.Empty:
+            pass
+        self.root.after(150, self.poll)
+
+    def on_close(self):
+        if self.stop:
+            self.stop.set()
+        self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    try:
+        App(root)
+        root.mainloop()
+    except Exception:
+        with open(os.path.join(HERE, "erro.log"), "w", encoding="utf-8") as f:
+            f.write(traceback.format_exc())
+        messagebox.showerror("Painel SmallTV", "Ocorreu um erro. Detalhes em erro.log, na pasta do programa.")
+
+
+if __name__ == "__main__":
+    main()

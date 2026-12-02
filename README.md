@@ -1,0 +1,55 @@
+# Painel SmallTV
+
+Painel para o **GeekMagic SmallTV** (modelo Ultra, ESP8266, tela 240×240) que mostra informações do seu PC Windows na telinha, alternando entre telas que você escolhe numa janela simples. Não precisa gravar firmware: tudo roda no computador, que gera a imagem e a envia ao aparelho pela rede.
+
+![Janela do painel](docs/painel.png)
+
+## Telas
+
+| Tela | O que mostra |
+|---|---|
+| PC | CPU, RAM, disco, rede (download/upload), temperatura e bateria |
+| Tocando agora | Música ou vídeo em reprodução (Spotify, YouTube no Chrome/Edge...): capa, título, artista, tempo |
+| GPU NVIDIA | Uso, VRAM e temperatura (via `nvidia-smi`; pulada se não houver) |
+| Cotações | Dólar, dólar neozelandês, euro e bitcoin em reais |
+| Relógio e data | Hora, dia da semana, data e progresso do dia |
+
+![Telas](docs/telas.png)
+
+Telas sem dados no momento (nada tocando, sem GPU NVIDIA, sem internet) são puladas automaticamente.
+
+## Como usar (Windows)
+
+1. Baixe esta pasta e deixe os arquivos juntos.
+2. Dê dois cliques em `Abrir_Painel.bat`. Na primeira vez ele instala o Python (via `winget`, se faltar) e as dependências.
+3. Informe o IP do SmallTV (aparece no roteador), adicione/remova/reordene as telas e clique em **Iniciar**.
+
+Telas, tempo por tela e brilho podem ser alterados com o painel rodando. As preferências ficam em `%APPDATA%\SmallTV\config.json`.
+
+### Linha de comando (opcional)
+
+```
+pip install -r requirements.txt
+python smalltv_monitor.py --ip 192.168.0.50 --screens pc,relogio --interval 20
+python smalltv_monitor.py --preview     # gera preview_<tela>.png sem o aparelho
+```
+
+## Como funciona
+
+O firmware original do SmallTV Ultra expõe uma API HTTP local. O programa:
+
+1. troca o aparelho para o modo álbum de fotos (`/set?theme=3`);
+2. envia um JPEG 240×240 (`POST /doUpload?dir=/image/`);
+3. manda exibir a imagem (`/set?img=/image//monitor.jpg`).
+
+## Avisos
+
+- **Desgaste da memória:** cada atualização grava na flash do aparelho. Por isso o tempo mínimo por tela é 8 s; valores maiores (30–60 s) são mais seguros para uso contínuo.
+- **Segurança de rede:** a API do aparelho usa HTTP sem autenticação. Use só em rede local confiável e nunca exponha o aparelho à internet. O que aparece na tela (ex.: nome da música) trafega sem criptografia na rede local.
+- **Modelo:** pensado para o SmallTV **Ultra**. O SmallTV Pro (ESP32) tem comandos de tela diferentes e não foi considerado.
+- **Cotações:** vêm da AwesomeAPI (cache de ~1 min); o dólar neozelandês tem plano B no open.er-api.com, sem variação diária.
+- **Textos em japonês/coreano/chinês** dependem de fontes do Windows.
+
+## Status dos testes
+
+Testado com um aparelho **simulado** (envio, rotação, pular telas, mudar brilho/telas ao vivo) e a interface em ambiente Linux. **Ainda não validado** no Windows com um SmallTV real, nem as telas *Tocando agora* e *GPU* com dados reais. Relatos e correções são bem-vindos.
