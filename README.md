@@ -35,6 +35,16 @@ Telas sem dados no momento (nada tocando, sem GPU NVIDIA, sem internet) são pul
 
 Para ter um **atalho com o ícone** na Área de Trabalho, dê dois cliques em `Criar_Atalho.bat`.
 
+### Deixar rodando na barra de tarefas
+
+Minimize com o botão "–" da janela: o envio continua. No menu **⚙ Opções**:
+
+- **Fechar (X) minimiza enquanto estiver enviando** (ligado por padrão): para sair de verdade, clique em *Parar* e feche, ou use *Sair do painel*;
+- **Já iniciar o envio ao abrir o painel**;
+- **Abrir com o Windows (minimizado)**: cria `PainelSmallTV.vbs` na pasta Inicializar; desmarcar remove.
+
+Também dá para abrir direto minimizado e enviando com `SmallTV_Painel.pyw --minimizado`. O painel só abre uma cópia por vez.
+
 Telas, tempo por tela e brilho podem ser alterados com o painel rodando. As preferências ficam em `%APPDATA%\SmallTV\config.json`.
 
 ### Linha de comando (opcional)

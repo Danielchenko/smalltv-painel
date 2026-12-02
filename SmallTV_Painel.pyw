@@ -11,6 +11,7 @@ import json
 import os
 import queue
 import re
+import socket
 import sys
 import threading
 import time
@@ -68,6 +69,9 @@ DEFAULT_CFG = {
     "pomodoro_focus": 25,
     "pomodoro_short": 5,
     "pomodoro_long": 15,
+    "close_minimizes": True,   # X minimiza (so enquanto esta enviando)
+    "auto_start": False,       # ja inicia o envio ao abrir
+    "win_startup": False,      # abre com o Windows, minimizado
 }
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "SmallTV")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
@@ -130,6 +134,9 @@ def apply_style(root):
     st.configure("TButton", background="#262c3d", foreground=FG, padding=(10, 6),
                  bordercolor="#262c3d", lightcolor="#262c3d", darkcolor="#262c3d")
     st.map("TButton", background=[("active", "#303852"), ("pressed", "#303852")])
+    st.configure("TMenubutton", background="#262c3d", foreground=FG, padding=(12, 6),
+                 arrowcolor=FG, bordercolor="#262c3d", lightcolor="#262c3d", darkcolor="#262c3d")
+    st.map("TMenubutton", background=[("active", "#303852"), ("pressed", "#303852")])
     st.configure("Accent.TButton", background=ACCENT, foreground="#08111f",
                  font=("Segoe UI", 11, "bold"), padding=(18, 9),
                  bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
@@ -150,6 +157,42 @@ def dark_titlebar(root):
                 hwnd, attr, ctypes.byref(ctypes.c_int(1)), ctypes.sizeof(ctypes.c_int))
     except Exception:
         pass
+
+
+STARTUP_FILE = os.path.join(
+    os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup",
+    "PainelSmallTV.vbs")
+
+
+def _pythonw():
+    exe = sys.executable
+    if exe.lower().endswith("python.exe"):
+        exe = exe[:-len("python.exe")] + "pythonw.exe"
+    return exe
+
+
+def set_windows_startup(enable):
+    """Liga/desliga a abertura junto com o Windows (um .vbs na pasta Inicializar)."""
+    if enable:
+        script = os.path.join(HERE, "SmallTV_Painel.pyw")
+        vbs = ('Set sh = CreateObject("WScript.Shell")\r\n'
+               f'sh.CurrentDirectory = "{HERE}"\r\n'
+               f'sh.Run """{_pythonw()}"" ""{script}"" --minimizado", 1, False\r\n')
+        os.makedirs(os.path.dirname(STARTUP_FILE), exist_ok=True)
+        with open(STARTUP_FILE, "w", encoding="utf-8") as f:
+            f.write(vbs)
+    elif os.path.exists(STARTUP_FILE):
+        os.remove(STARTUP_FILE)
+
+
+def single_instance():
+    """Impede abrir duas copias (as duas mandariam imagens ao mesmo tempo)."""
+    sock = socket.socket()
+    try:
+        sock.bind(("127.0.0.1", 47815))
+    except OSError:
+        return None
+    return sock
 
 
 class App:
@@ -289,10 +332,33 @@ class App:
                   wraplength=430).pack(side="left")
         self.set_status("idle", "Parado")
 
+        # menu de opcoes (canto direito do rodape)
+        self.opt_vars = {}
+        mb = ttk.Menubutton(bottom, text="⚙  Opções")
+        menu = tk.Menu(mb, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT,
+                       activeforeground="#08111f", bd=0, font=("Segoe UI", 10))
+        mb["menu"] = menu
+        for key, text in (
+                ("close_minimizes", "Fechar (X) minimiza enquanto estiver enviando"),
+                ("auto_start", "Já iniciar o envio ao abrir o painel"),
+                ("win_startup", "Abrir com o Windows (minimizado)")):
+            var = tk.BooleanVar(value=bool(self.cfg[key]))
+            self.opt_vars[key] = var
+            menu.add_checkbutton(label=text, variable=var,
+                                 command=lambda k=key: self.on_option(k))
+        menu.add_separator()
+        menu.add_command(label="Minimizar agora", command=self.root.iconify)
+        menu.add_command(label="Sair do painel", command=self.quit_app)
+        mb.pack(side="right")
+
         self.refresh_lists()
         self.on_adjust()
         self.root.after(150, self.poll)
         dark_titlebar(root)
+        if "--minimizado" in sys.argv:
+            root.iconify()
+        if "--minimizado" in sys.argv or self.cfg["auto_start"]:
+            self.root.after(800, self.start_sending)  # ja comeca a enviar
 
     # ---------------- status ----------------
     def set_status(self, kind, text):
@@ -443,7 +509,26 @@ class App:
             self.update_pomodoro_label()
         self.root.after(150, self.poll)
 
+    def on_option(self, key):
+        value = bool(self.opt_vars[key].get())
+        if key == "win_startup":
+            try:
+                set_windows_startup(value)
+            except OSError as e:
+                self.opt_vars[key].set(not value)
+                messagebox.showerror("Painel SmallTV", f"Não consegui alterar a inicialização:\n{e}")
+                return
+        self.cfg[key] = value
+        save_cfg(self.cfg)
+
     def on_close(self):
+        running = bool(self.thread and self.thread.is_alive())
+        if running and self.cfg.get("close_minimizes", True):
+            self.root.iconify()  # continua enviando, na barra de tarefas
+            return
+        self.quit_app()
+
+    def quit_app(self):
         if self.stop:
             self.stop.set()
         self.root.destroy()
@@ -469,6 +554,12 @@ def main():
     except Exception:
         pass
     root = tk.Tk()
+    lock = single_instance()
+    if lock is None:
+        root.withdraw()
+        messagebox.showinfo("Painel SmallTV", "O painel já está aberto (procure na barra de tarefas).")
+        return
+    root._lock = lock  # mantem a porta ocupada enquanto o programa roda
     set_icon(root)
     try:
         App(root)
