@@ -34,6 +34,15 @@ except Exception:  # dependencias faltando: mostra um aviso legivel (pythonw nao
         + traceback.format_exc(limit=1))
     sys.exit(1)
 
+if not hasattr(sm, "run_loop"):  # smalltv_monitor.py de uma versao anterior
+    _r = tk.Tk()
+    _r.withdraw()
+    messagebox.showerror(
+        "Painel SmallTV",
+        "O arquivo smalltv_monitor.py desta pasta está desatualizado.\n\n"
+        "Substitua-o pela versão mais nova (a que acompanha este painel) e abra de novo.")
+    sys.exit(1)
+
 # chave -> nome mostrado na lista
 LABELS = {
     "pc": "🖥  PC (CPU, RAM, disco, rede)",
