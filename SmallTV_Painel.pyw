@@ -50,6 +50,9 @@ LABELS = {
     "gpu": "🎮  GPU NVIDIA",
     "cotacoes": "💱  Cotações",
     "relogio": "🕒  Relógio e data",
+    "internet": "📶  Internet e ping",
+    "uso": "⏱  Tempo de uso",
+    "pomodoro": "🍅  Pomodoro",
 }
 
 # paleta (combina com as telas do aparelho)
@@ -62,6 +65,9 @@ DEFAULT_CFG = {
     "interval": 15,
     "brightness": 60,
     "screens": ["pc", "tocando", "gpu", "cotacoes", "relogio"],
+    "pomodoro_focus": 25,
+    "pomodoro_short": 5,
+    "pomodoro_long": 15,
 }
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "SmallTV")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
@@ -187,42 +193,36 @@ class App:
         right = ttk.Frame(main)
         right.grid(row=1, column=1, sticky="n")
 
-        # Conexao
-        c1 = ttk.Frame(right, style="Card.TFrame", padding=14)
-        c1.pack(fill="x")
-        ttk.Label(c1, text="Conexão", style="Section.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(c1, text="IP do SmallTV", style="Card.TLabel").grid(row=1, column=0,
-                                                                     sticky="w", pady=(8, 0))
-        self.ip_var = tk.StringVar(value=self.cfg["ip"])
-        self.ip_entry = ttk.Entry(c1, textvariable=self.ip_var, width=20)
-        self.ip_entry.grid(row=1, column=1, padx=(12, 0), pady=(8, 0), sticky="w")
-
-        # Ajustes
+        # Ajustes (conexao + tempo + brilho)
         c2 = ttk.Frame(right, style="Card.TFrame", padding=14)
-        c2.pack(fill="x", pady=10)
-        ttk.Label(c2, text="Ajustes  (valem na hora)", style="Section.TLabel").grid(
-            row=0, column=0, columnspan=4, sticky="w")
-        ttk.Label(c2, text="Tempo por tela", style="Card.TLabel").grid(
+        c2.pack(fill="x")
+        ttk.Label(c2, text="Ajustes", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(c2, text="IP do SmallTV", style="Card.TLabel").grid(
             row=1, column=0, sticky="w", pady=(10, 0))
+        self.ip_var = tk.StringVar(value=self.cfg["ip"])
+        self.ip_entry = ttk.Entry(c2, textvariable=self.ip_var, width=20)
+        self.ip_entry.grid(row=1, column=1, columnspan=3, padx=(12, 0), pady=(10, 0), sticky="w")
+        ttk.Label(c2, text="Tempo por tela", style="Card.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(10, 0))
         self.interval_var = tk.IntVar(value=int(self.cfg["interval"]))
         ttk.Spinbox(c2, from_=8, to=300, width=5, textvariable=self.interval_var,
-                    command=self.on_adjust).grid(row=1, column=1, padx=(12, 6),
+                    command=self.on_adjust).grid(row=2, column=1, padx=(12, 6),
                                                  pady=(10, 0), sticky="w")
-        ttk.Label(c2, text="segundos (mín. 8)", style="Muted.TLabel").grid(
-            row=1, column=2, sticky="w", pady=(10, 0))
+        ttk.Label(c2, text="segundos (mín. 8) — vale na hora", style="Muted.TLabel").grid(
+            row=2, column=2, columnspan=2, sticky="w", pady=(10, 0))
         ttk.Label(c2, text="Brilho", style="Card.TLabel").grid(
-            row=2, column=0, sticky="w", pady=(12, 0))
+            row=3, column=0, sticky="w", pady=(12, 0))
         self.brt_var = tk.IntVar(value=int(self.cfg["brightness"]))
         ttk.Scale(c2, from_=0, to=100, variable=self.brt_var, length=190,
                   command=lambda _=None: self.on_adjust()).grid(
-            row=2, column=1, columnspan=2, padx=(12, 0), pady=(12, 0), sticky="w")
+            row=3, column=1, columnspan=2, padx=(12, 0), pady=(12, 0), sticky="w")
         self.brt_label = ttk.Label(c2, text="", style="Card.TLabel", width=5, anchor="e")
-        self.brt_label.grid(row=2, column=3, pady=(12, 0), sticky="e")
+        self.brt_label.grid(row=3, column=3, pady=(12, 0), sticky="e")
         self.interval_var.trace_add("write", lambda *_: self.on_adjust())
 
         # Telas
         c3 = ttk.Frame(right, style="Card.TFrame", padding=14)
-        c3.pack(fill="x")
+        c3.pack(fill="x", pady=10)
         ttk.Label(c3, text="Telas", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(c3, text="Disponíveis", style="Muted.TLabel").grid(row=1, column=0,
                                                                     sticky="w", pady=(8, 3))
@@ -243,6 +243,37 @@ class App:
             ttk.Button(btns, text=text, command=cmd, width=11).pack(pady=3)
         self.avail_lb.bind("<Double-Button-1>", lambda _e: self.add())
         self.active_lb.bind("<Double-Button-1>", lambda _e: self.remove())
+
+        # Pomodoro
+        c4 = ttk.Frame(right, style="Card.TFrame", padding=14)
+        c4.pack(fill="x")
+        ttk.Label(c4, text="Pomodoro", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        self.pomo_label = ttk.Label(c4, text="", style="Card.TLabel")
+        self.pomo_label.grid(row=0, column=1, columnspan=4, sticky="e")
+        self.pomo_vars = {}
+        row = ttk.Frame(c4, style="Card.TFrame")
+        row.grid(row=1, column=0, columnspan=5, sticky="w", pady=(10, 8))
+        for key, text in (("pomodoro_focus", "Foco"), ("pomodoro_short", "Pausa"),
+                          ("pomodoro_long", "Pausa longa")):
+            ttk.Label(row, text=text, style="Card.TLabel").pack(side="left")
+            var = tk.IntVar(value=int(self.cfg[key]))
+            self.pomo_vars[key] = var
+            ttk.Spinbox(row, from_=1, to=120, width=4, textvariable=var,
+                        command=self.on_pomo_change).pack(side="left", padx=(6, 4))
+            ttk.Label(row, text="min", style="Muted.TLabel").pack(side="left", padx=(0, 14))
+            var.trace_add("write", lambda *_: self.on_pomo_change())
+        pb = ttk.Frame(c4, style="Card.TFrame")
+        pb.grid(row=2, column=0, columnspan=5, sticky="w")
+        self.pomo_btn = ttk.Button(pb, text="▶  Iniciar foco", command=sm.POMODORO.toggle, width=16)
+        self.pomo_btn.pack(side="left")
+        ttk.Button(pb, text="⏭  Pular fase", command=sm.POMODORO.skip, width=13).pack(
+            side="left", padx=8)
+        ttk.Button(pb, text="↺  Zerar", command=sm.POMODORO.reset, width=9).pack(side="left")
+        ttk.Label(c4, text="Para aparecer no aparelho, adicione a tela Pomodoro em 'Ativas'. "
+                           "Rodando, ela alterna com as outras telas.",
+                  style="Muted.TLabel", wraplength=430).grid(row=3, column=0, columnspan=5,
+                                                              sticky="w", pady=(8, 0))
+        self.on_pomo_change()
 
         # ---------- rodape ----------
         bottom = ttk.Frame(main)
@@ -281,6 +312,27 @@ class App:
         self.cfg["brightness"] = int(float(self.brt_var.get()))
         self.brt_label.config(text=f"{self.cfg['brightness']}%")
         save_cfg(self.cfg)
+
+    def on_pomo_change(self):
+        try:
+            vals = {k: max(1, min(120, int(v.get()))) for k, v in self.pomo_vars.items()}
+        except (tk.TclError, ValueError):
+            return
+        self.cfg.update(vals)
+        sm.POMODORO.configure(vals["pomodoro_focus"], vals["pomodoro_short"],
+                              vals["pomodoro_long"])
+        save_cfg(self.cfg)
+
+    def update_pomodoro_label(self):
+        p = sm.POMODORO.snapshot()
+        names = {"foco": "Foco", "pausa": "Pausa", "longa": "Pausa longa"}
+        mm, ss = divmod(int(p["remaining"]), 60)
+        state = "rodando" if p["running"] else "pausado"
+        self.pomo_label.config(text=f"{names[p['mode']]} · {mm:02d}:{ss:02d} · {state}"
+                                    f" · {p['done']} foco{'s' if p['done'] != 1 else ''}")
+        started = p["running"] or p["done"] or p["remaining"] < p["total"] - 1
+        self.pomo_btn.config(text="⏸  Pausar" if p["running"] else (
+            "▶  Continuar" if started else "▶  Iniciar foco"))
 
     def refresh_lists(self, select_active=None):
         self.avail_lb.delete(0, "end")
@@ -386,6 +438,9 @@ class App:
                         self.set_status("idle", "Parado")
         except queue.Empty:
             pass
+        self.ticks = getattr(self, "ticks", 0) + 1
+        if self.ticks % 6 == 1:
+            self.update_pomodoro_label()
         self.root.after(150, self.poll)
 
     def on_close(self):

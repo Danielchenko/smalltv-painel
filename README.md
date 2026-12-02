@@ -13,10 +13,19 @@ Painel para o **GeekMagic SmallTV** (modelo Ultra, ESP8266, tela 240×240) que m
 | GPU NVIDIA | Uso, VRAM e temperatura (via `nvidia-smi`; pulada se não houver) |
 | Cotações | Dólar, dólar neozelandês, euro e bitcoin em reais |
 | Relógio e data | Hora, dia da semana, data e progresso do dia |
+| Internet e ping | Latência até o Google e até o seu roteador, histórico e falhas. **Se a conexão cair, vira alerta** e fica na tela até voltar |
+| Tempo de uso | Há quanto tempo o PC está ligado, tempo ligado hoje, tempo *ativo* hoje (sem ficar 5 min parado) e os últimos 7 dias |
+| Pomodoro | Foco (25 min) e pausas (5 / 15 min a cada 4 focos), com cor que muda perto do fim. Controlado por botões na janela |
 
 ![Telas](docs/telas.png)
 
 Telas sem dados no momento (nada tocando, sem GPU NVIDIA, sem internet) são puladas automaticamente.
+
+**Pomodoro:** com o timer rodando, a tela aparece entre uma tela e outra (para a contagem andar) e os botões da janela a atualizam na hora. As durações são configuráveis.
+
+**Tempo de uso:** o tempo ativo só é contado enquanto o painel estiver aberto, e fica salvo em `%APPDATA%\SmallTV\usage.json`. O "ativo" considera a última vez que você mexeu no teclado ou mouse (Windows).
+
+**Internet e ping:** usa conexões TCP curtas (8.8.8.8:53 e o gateway do roteador), sem precisar de permissão de administrador.
 
 ## Como usar (Windows)
 
@@ -52,4 +61,4 @@ O firmware original do SmallTV Ultra expõe uma API HTTP local. O programa:
 
 ## Status dos testes
 
-Testado com um aparelho **simulado** (envio, rotação, pular telas, mudar brilho/telas ao vivo) e a interface em ambiente Linux. **Ainda não validado** no Windows com um SmallTV real, nem as telas *Tocando agora* e *GPU* com dados reais. Relatos e correções são bem-vindos.
+Testado com um aparelho **simulado** (envio, rotação, pular telas, mudar brilho/telas ao vivo, alerta de queda de internet, prioridade do Pomodoro) e a interface em ambiente Linux. A lógica do Pomodoro e do contador de uso tem testes com relógio falso. **Ainda não validado** no Windows com um SmallTV real, nem as telas *Tocando agora* e *GPU* com dados reais. Relatos e correções são bem-vindos.
