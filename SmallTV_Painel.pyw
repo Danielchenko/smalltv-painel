@@ -347,7 +347,7 @@ class App:
         # ---- aba Fotos ----
         c5 = ttk.Frame(self.nb, style="Card.TFrame", padding=14)
         self.nb.add(c5, text="  🖼  Fotos  ")
-        ttk.Label(c5, text="Suas imagens: o painel converte para 240×240 sozinho.",
+        ttk.Label(c5, text="Suas imagens e GIFs: o painel converte para 240×240 sozinho (GIF continua animado).",
                   style="Muted.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         self.photo_lb = tk.Listbox(c5, height=6, width=30, exportselection=False,
                                    activestyle="none", bg=FIELD, fg=FG, selectbackground=ACCENT,

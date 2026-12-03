@@ -41,11 +41,12 @@ import time
 
 import psutil
 import requests
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
 
 SIZE = 240
 MIN_INTERVAL = 8  # segundos entre envios (protege a memoria flash do aparelho)
 FILENAME = "monitor.jpg"
+GIF_FILENAME = "monitor.gif"
 
 BG = (12, 14, 20)
 PANEL = (26, 30, 42)
@@ -845,24 +846,74 @@ def remove_photo(path):
         os.remove(path)
 
 
+def _fit_frame(im, mode):
+    """Um quadro qualquer -> 240x240 RGB (fundo preto onde ha transparencia)."""
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+        bg.alpha_composite(im)
+        im = bg
+    im = im.convert("RGB")
+    if mode == "ajustar":
+        fitted = ImageOps.contain(im, (SIZE, SIZE), Image.LANCZOS)
+        out = Image.new("RGB", (SIZE, SIZE), (0, 0, 0))
+        out.paste(fitted, ((SIZE - fitted.width) // 2, (SIZE - fitted.height) // 2))
+        return out
+    return ImageOps.fit(im, (SIZE, SIZE), Image.LANCZOS)
+
+
 def load_photo_image(path, mode="preencher"):
-    """Abre qualquer imagem e devolve um 240x240 RGB.
+    """Abre qualquer imagem e devolve um 240x240 RGB (o 1o quadro, se for animada).
     'preencher' corta o excesso para ocupar a tela toda; 'ajustar' mostra a imagem inteira
     com barras pretas."""
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im)  # respeita a rotacao das fotos de celular
-        if im.mode in ("RGBA", "LA", "P"):  # transparencia: fundo preto
-            im = im.convert("RGBA")
-            bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
-            bg.alpha_composite(im)
-            im = bg
-        im = im.convert("RGB")
-        if mode == "ajustar":
-            fitted = ImageOps.contain(im, (SIZE, SIZE), Image.LANCZOS)
-            out = Image.new("RGB", (SIZE, SIZE), (0, 0, 0))
-            out.paste(fitted, ((SIZE - fitted.width) // 2, (SIZE - fitted.height) // 2))
-            return out
-        return ImageOps.fit(im, (SIZE, SIZE), Image.LANCZOS)
+        return _fit_frame(im, mode)
+
+
+def is_animated(path):
+    try:
+        with Image.open(path) as im:
+            return getattr(im, "n_frames", 1) > 1
+    except Exception:
+        return False
+
+
+GIF_MAX_BYTES = 700_000  # o aparelho tem pouca memoria: GIFs grandes travam
+_gif_cache = {}
+
+
+def load_photo_gif(path, mode="preencher"):
+    """GIF/WEBP animado -> bytes de um GIF animado 240x240 (mesmo loop e tempos),
+    reduzido (menos quadros, menos cores) ate ficar leve. None se nao for animado."""
+    key = (path, os.path.getmtime(path), mode)
+    if key in _gif_cache:
+        return _gif_cache[key]
+    frames, durations = [], []
+    with Image.open(path) as im:
+        if getattr(im, "n_frames", 1) <= 1:
+            return None
+        for frame in ImageSequence.Iterator(im):
+            durations.append(max(40, int(frame.info.get("duration", 100) or 100)))
+            frames.append(_fit_frame(frame.copy(), mode))
+    data, step, colors = b"", 1, 256
+    for _ in range(8):  # tenta cada vez mais leve
+        use = frames[::step]
+        durs = [sum(durations[k:k + step]) for k in range(0, len(frames), step)]
+        pal = [f.quantize(colors, dither=Image.NONE) for f in use]
+        buf = io.BytesIO()
+        pal[0].save(buf, "GIF", save_all=True, append_images=pal[1:], duration=durs,
+                    loop=0, optimize=True, disposal=1)
+        data = buf.getvalue()
+        if len(data) <= GIF_MAX_BYTES:
+            break
+        if colors > 64:
+            colors //= 2
+        else:
+            step += 1
+    _gif_cache.clear()  # guarda so o ultimo
+    _gif_cache[key] = data
+    return data
 
 
 def render_fotos(state):
@@ -1045,7 +1096,8 @@ class Sampler:
         if not photos:
             return None
         i = self.photo_i % len(photos)
-        return {"path": photos[i], "mode": self.photo_mode, "i": i, "n": len(photos)}
+        return {"path": photos[i], "mode": self.photo_mode, "i": i, "n": len(photos),
+                "animated": is_animated(photos[i])}
 
     def sample(self):
         self.usage.update()
@@ -1113,12 +1165,17 @@ class SmallTV:
     def show(self, img):
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=88)
-        buf.seek(0)
+        self.show_bytes(buf.getvalue(), FILENAME, "image/jpeg")
+
+    def show_gif(self, data):
+        self.show_bytes(data, GIF_FILENAME, "image/gif")
+
+    def show_bytes(self, data, filename, mime):
         try:
             self.session.post(
                 f"{self.base}/doUpload?dir=/image/",
-                files={"file": (FILENAME, buf, "image/jpeg")},
-                timeout=30,
+                files={"file": (filename, io.BytesIO(data), mime)},
+                timeout=60,
             )
         except requests.exceptions.RequestException as e:
             # O firmware as vezes responde com cabecalhos duplicados, mas o
@@ -1126,7 +1183,7 @@ class SmallTV:
             if "Content-Length" not in str(e) and "Data after" not in str(e):
                 raise
         time.sleep(0.3)
-        self.get(f"/set?img=/image//{FILENAME}")
+        self.get(f"/set?img=/image//{filename}")
 
 
 def _wait(stop, seconds):
@@ -1203,7 +1260,16 @@ def run_loop(ip, get_cfg, stop, log=print, on_frame=None):
                 skipped = 0
                 pomo_turn = name != "pomodoro"
                 img = RENDERERS[name](state)
-                tv.show(img)
+                gif = None
+                if name == "fotos" and state["foto"].get("animated"):
+                    try:
+                        gif = load_photo_gif(state["foto"]["path"], state["foto"]["mode"])
+                    except Exception as e:
+                        log(f"GIF não pôde ser convertido ({e}); mostrando o 1º quadro.")
+                if gif:
+                    tv.show_gif(gif)
+                else:
+                    tv.show(img)
                 if name == "fotos":
                     sampler.photo_i += 1  # a proxima vez mostra a proxima foto
                 if on_frame:
