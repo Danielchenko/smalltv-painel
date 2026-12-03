@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -57,6 +57,7 @@ LABELS = {
     "gpu": "🎮  GPU NVIDIA",
     "cotacoes": "💱  Cotações",
     "relogio": "🕒  Relógio e data",
+    "fotos": "🖼  Fotos",
     "internet": "📶  Internet e ping",
     "uso": "⏱  Tempo de uso",
     "pomodoro": "🍅  Pomodoro",
@@ -75,6 +76,7 @@ DEFAULT_CFG = {
     "pomodoro_focus": 25,
     "pomodoro_short": 5,
     "pomodoro_long": 15,
+    "foto_modo": "preencher",  # 'preencher' (corta) ou 'ajustar' (barras pretas)
     "close_minimizes": True,   # X minimiza (so enquanto esta enviando)
     "auto_start": False,       # ja inicia o envio ao abrir
     "win_startup": False,      # abre com o Windows, minimizado
@@ -143,6 +145,13 @@ def apply_style(root):
     st.configure("TMenubutton", background="#262c3d", foreground=FG, padding=(12, 6),
                  arrowcolor=FG, bordercolor="#262c3d", lightcolor="#262c3d", darkcolor="#262c3d")
     st.map("TMenubutton", background=[("active", "#303852"), ("pressed", "#303852")])
+    st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 0, 0, 0))
+    st.configure("TNotebook.Tab", background="#202637", foreground=MUTED, padding=(14, 7),
+                 borderwidth=0, font=("Segoe UI", 10))
+    st.map("TNotebook.Tab", background=[("selected", CARD)], foreground=[("selected", FG)])
+    st.configure("TRadiobutton", background=CARD, foreground=FG, focuscolor=CARD,
+                 indicatorcolor=FIELD, font=("Segoe UI", 9))
+    st.map("TRadiobutton", background=[("active", CARD)], indicatorcolor=[("selected", ACCENT)])
     st.configure("Accent.TButton", background=ACCENT, foreground="#08111f",
                  font=("Segoe UI", 11, "bold"), padding=(18, 9),
                  bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
@@ -303,12 +312,13 @@ class App:
         self.avail_lb.bind("<Double-Button-1>", lambda _e: self.add())
         self.active_lb.bind("<Double-Button-1>", lambda _e: self.remove())
 
-        # Pomodoro
-        c4 = ttk.Frame(right, style="Card.TFrame", padding=14)
-        c4.pack(fill="x")
-        ttk.Label(c4, text="Pomodoro", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        # Abas: Pomodoro | Fotos
+        self.nb = ttk.Notebook(right)
+        self.nb.pack(fill="x")
+        c4 = ttk.Frame(self.nb, style="Card.TFrame", padding=14)
+        self.nb.add(c4, text="  🍅  Pomodoro  ")
         self.pomo_label = ttk.Label(c4, text="", style="Card.TLabel")
-        self.pomo_label.grid(row=0, column=1, columnspan=4, sticky="e")
+        self.pomo_label.grid(row=0, column=0, columnspan=5, sticky="w")
         self.pomo_vars = {}
         row = ttk.Frame(c4, style="Card.TFrame")
         row.grid(row=1, column=0, columnspan=5, sticky="w", pady=(10, 8))
@@ -333,6 +343,43 @@ class App:
                   style="Muted.TLabel", wraplength=430).grid(row=3, column=0, columnspan=5,
                                                               sticky="w", pady=(8, 0))
         self.on_pomo_change()
+
+        # ---- aba Fotos ----
+        c5 = ttk.Frame(self.nb, style="Card.TFrame", padding=14)
+        self.nb.add(c5, text="  🖼  Fotos  ")
+        ttk.Label(c5, text="Suas imagens: o painel converte para 240×240 sozinho.",
+                  style="Muted.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        self.photo_lb = tk.Listbox(c5, height=6, width=30, exportselection=False,
+                                   activestyle="none", bg=FIELD, fg=FG, selectbackground=ACCENT,
+                                   selectforeground="#08111f", relief="flat", highlightthickness=1,
+                                   highlightbackground=LINE, highlightcolor=ACCENT, borderwidth=0,
+                                   font=("Segoe UI", 10))
+        self.photo_lb.grid(row=1, column=0, sticky="nw", pady=(8, 0))
+        self.photo_lb.bind("<<ListboxSelect>>", lambda _e: self.show_photo_preview())
+        side = ttk.Frame(c5, style="Card.TFrame")
+        side.grid(row=1, column=1, sticky="n", padx=(14, 0), pady=(8, 0))
+        self.photo_prev = tk.Canvas(side, width=96, height=96, bg=FIELD, highlightthickness=1,
+                                    highlightbackground=LINE)
+        self.photo_prev.pack()
+        ttk.Button(side, text="＋  Adicionar imagens…", command=self.add_photos,
+                   width=20).pack(pady=(8, 3))
+        brow = ttk.Frame(side, style="Card.TFrame")
+        brow.pack()
+        ttk.Button(brow, text="Remover", command=self.remove_photo, width=9).pack(side="left")
+        ttk.Button(brow, text="Pasta", command=self.open_photos_folder, width=9).pack(
+            side="left", padx=(4, 0))
+        self.photo_mode = tk.StringVar(value=self.cfg.get("foto_modo", "preencher"))
+        mrow = ttk.Frame(c5, style="Card.TFrame")
+        mrow.grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        for value, text in (("preencher", "Preencher a tela (corta as bordas)"),
+                            ("ajustar", "Mostrar inteira (barras pretas)")):
+            ttk.Radiobutton(mrow, text=text, value=value, variable=self.photo_mode,
+                            command=self.on_photo_mode).pack(side="left", padx=(0, 14))
+        self.photo_hint = ttk.Label(c5, text="", style="Muted.TLabel", wraplength=430)
+        self.photo_hint.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.photo_paths = []
+        self.photo_thumb = None
+        self.refresh_photos()
 
         # ---------- rodape ----------
         bottom = ttk.Frame(main)
@@ -535,6 +582,70 @@ class App:
             self.update_pomodoro_label()
             self.update_tray()
         self.root.after(150, self.poll)
+
+    # ---------------- fotos ----------------
+    def refresh_photos(self, select=None):
+        self.photo_paths = sm.list_photos()
+        self.photo_lb.delete(0, "end")
+        for path in self.photo_paths:
+            self.photo_lb.insert("end", os.path.basename(path))
+        n = len(self.photo_paths)
+        self.photo_hint.config(text=(
+            f"{n} imagem(ns). Adicione a tela Fotos em 'Ativas': uma foto por vez, em ordem."
+            if n else "Nenhuma imagem ainda. Clique em Adicionar imagens."))
+        if select is not None and n:
+            self.photo_lb.selection_set(max(0, min(select, n - 1)))
+        self.show_photo_preview()
+
+    def show_photo_preview(self):
+        self.photo_prev.delete("all")
+        sel = self.photo_lb.curselection()
+        if not sel or sel[0] >= len(self.photo_paths):
+            return
+        try:
+            img = sm.load_photo_image(self.photo_paths[sel[0]], self.photo_mode.get())
+            self.photo_thumb = ImageTk.PhotoImage(img.resize((96, 96)))
+            self.photo_prev.create_image(0, 0, anchor="nw", image=self.photo_thumb)
+        except Exception:
+            self.photo_prev.create_text(48, 48, text="erro", fill=MUTED)
+
+    def add_photos(self):
+        paths = filedialog.askopenfilenames(
+            parent=self.root, title="Escolha as imagens",
+            filetypes=[("Imagens", "*.png *.jpg *.jpeg *.bmp *.gif *.webp"),
+                       ("Todos os arquivos", "*.*")])
+        if not paths:
+            return
+        added, skipped = sm.add_photos(paths)
+        if added and "fotos" not in self.cfg["screens"]:
+            self.cfg["screens"].append("fotos")  # ja deixa a tela ativa
+            self.refresh_lists()
+        self.refresh_photos(select=10**6)  # clamp -> ultima
+        self.set_status("ok", f"{len(added)} imagem(ns) adicionada(s)")
+        if skipped:
+            messagebox.showwarning(
+                "Painel SmallTV",
+                "Estes arquivos não são imagens válidas e foram ignorados:\n\n"
+                + "\n".join(os.path.basename(p) for p in skipped[:10]))
+
+    def remove_photo(self):
+        sel = self.photo_lb.curselection()
+        if not sel:
+            return
+        sm.remove_photo(self.photo_paths[sel[0]])  # so apaga a copia do programa
+        self.refresh_photos(select=sel[0])
+
+    def open_photos_folder(self):
+        folder = sm.photos_dir()
+        try:
+            os.startfile(folder)
+        except (AttributeError, OSError):
+            messagebox.showinfo("Painel SmallTV", f"As imagens ficam em:\n{folder}")
+
+    def on_photo_mode(self):
+        self.cfg["foto_modo"] = self.photo_mode.get()
+        save_cfg(self.cfg)
+        self.show_photo_preview()
 
     # ---------------- bandeja do sistema ----------------
     def setup_tray(self):

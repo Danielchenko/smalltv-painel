@@ -9,6 +9,7 @@ Painel no GeekMagic SmallTV (Ultra, ESP8266, tela 240x240) com telas alternando:
   internet  ping do Google e do roteador; vira alerta se a conexao cair
   uso       tempo ligado e tempo de uso por dia (ultimos 7 dias)
   pomodoro  foco/pausa com contagem; controlado pelos botoes do painel
+  fotos     suas imagens, convertidas para 240x240 (adicione pela janela do painel)
 
 Gera a imagem no computador e envia ao aparelho pela API HTTP do firmware
 original (nao precisa flashear nada).
@@ -31,6 +32,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -39,7 +41,7 @@ import time
 
 import psutil
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 SIZE = 240
 MIN_INTERVAL = 8  # segundos entre envios (protege a memoria flash do aparelho)
@@ -800,6 +802,80 @@ def render_relogio(state):
     return img
 
 
+# ------------------------------------------------------------------------- Fotos
+PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp")
+
+
+def photos_dir():
+    path = os.path.join(data_dir(), "fotos")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def list_photos():
+    """Caminhos das imagens guardadas, em ordem alfabetica."""
+    folder = photos_dir()
+    names = sorted((n for n in os.listdir(folder) if n.lower().endswith(PHOTO_EXTS)),
+                   key=str.lower)
+    return [os.path.join(folder, n) for n in names]
+
+
+def add_photos(paths):
+    """Copia as imagens para a pasta do programa (o original nao e tocado).
+    Devolve (adicionadas, ignoradas); arquivos que nao sao imagem validas sao ignorados."""
+    folder, added, skipped = photos_dir(), [], []
+    for path in paths:
+        try:
+            with Image.open(path) as im:
+                im.verify()
+            stem, ext = os.path.splitext(os.path.basename(path))
+            dest, n = os.path.join(folder, stem + ext.lower()), 1
+            while os.path.exists(dest):  # nome repetido: foto (2), foto (3)...
+                n += 1
+                dest = os.path.join(folder, f"{stem} ({n}){ext.lower()}")
+            shutil.copy2(path, dest)
+            added.append(dest)
+        except Exception:
+            skipped.append(path)
+    return added, skipped
+
+
+def remove_photo(path):
+    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(photos_dir()):
+        os.remove(path)
+
+
+def load_photo_image(path, mode="preencher"):
+    """Abre qualquer imagem e devolve um 240x240 RGB.
+    'preencher' corta o excesso para ocupar a tela toda; 'ajustar' mostra a imagem inteira
+    com barras pretas."""
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im)  # respeita a rotacao das fotos de celular
+        if im.mode in ("RGBA", "LA", "P"):  # transparencia: fundo preto
+            im = im.convert("RGBA")
+            bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+            bg.alpha_composite(im)
+            im = bg
+        im = im.convert("RGB")
+        if mode == "ajustar":
+            fitted = ImageOps.contain(im, (SIZE, SIZE), Image.LANCZOS)
+            out = Image.new("RGB", (SIZE, SIZE), (0, 0, 0))
+            out.paste(fitted, ((SIZE - fitted.width) // 2, (SIZE - fitted.height) // 2))
+            return out
+        return ImageOps.fit(im, (SIZE, SIZE), Image.LANCZOS)
+
+
+def render_fotos(state):
+    f = state["foto"]
+    try:
+        return load_photo_image(f["path"], f["mode"])
+    except Exception:  # arquivo apagado/corrompido
+        img = Image.new("RGB", (SIZE, SIZE), BG)
+        d = ImageDraw.Draw(img)
+        d.text((SIZE // 2, SIZE // 2), "foto indisponível", font=F_MD, fill=MUTED, anchor="mm")
+        return img
+
+
 # ======================================================================== novas telas
 def ms_color(ms):
     if ms is None:
@@ -944,13 +1020,16 @@ def render_pomodoro(state):
 
 RENDERERS = {"pc": render_pc, "tocando": render_tocando, "gpu": render_gpu,
              "cotacoes": render_cotacoes, "relogio": render_relogio,
-             "internet": render_internet, "uso": render_uso, "pomodoro": render_pomodoro}
+             "internet": render_internet, "uso": render_uso, "pomodoro": render_pomodoro,
+             "fotos": render_fotos}
 
 
 class Sampler:
     def __init__(self, want_media=False):
         self.want_media = want_media
         self.enabled = set()
+        self.photo_i = 0
+        self.photo_mode = "preencher"
         self.internet = InternetMonitor()
         self.usage = UsageTracker()
         self.cpu_hist = collections.deque(maxlen=30)
@@ -960,6 +1039,13 @@ class Sampler:
         net = psutil.net_io_counters()
         self.last_net = (net.bytes_recv, net.bytes_sent, time.time())
         psutil.cpu_percent(None)  # primeira chamada descartavel
+
+    def current_photo(self):
+        photos = list_photos()
+        if not photos:
+            return None
+        i = self.photo_i % len(photos)
+        return {"path": photos[i], "mode": self.photo_mode, "i": i, "n": len(photos)}
 
     def sample(self):
         self.usage.update()
@@ -988,6 +1074,7 @@ class Sampler:
             "cpu_hist": self.cpu_hist,
             "gpu": gpu,
             "media": read_media() if self.want_media else None,
+            "foto": self.current_photo() if "fotos" in self.enabled else None,
             "internet": self.internet.check() if "internet" in self.enabled else None,
             "uso": self.usage.snapshot(),
             "pomodoro": POMODORO.snapshot(),
@@ -1088,6 +1175,7 @@ def run_loop(ip, get_cfg, stop, log=print, on_frame=None):
                 last_brt = cfg["brightness"]
             sampler.want_media = "tocando" in screens
             sampler.enabled = set(screens)
+            sampler.photo_mode = cfg.get("foto_modo", "preencher")
             state = sampler.sample()
 
             net = state["internet"]
@@ -1104,7 +1192,7 @@ def run_loop(ip, get_cfg, stop, log=print, on_frame=None):
                 name = rotation[i % len(rotation)]
                 i += 1
             # telas sem dados (sem GPU NVIDIA, nada tocando, sem internet) sao puladas
-            needs = {"gpu": "gpu", "cotacoes": "quotes", "tocando": "media"}.get(name)
+            needs = {"gpu": "gpu", "cotacoes": "quotes", "tocando": "media", "fotos": "foto"}.get(name)
             if needs and not state[needs]:
                 skipped += 1
                 if skipped < len(screens):
@@ -1116,6 +1204,8 @@ def run_loop(ip, get_cfg, stop, log=print, on_frame=None):
                 pomo_turn = name != "pomodoro"
                 img = RENDERERS[name](state)
                 tv.show(img)
+                if name == "fotos":
+                    sampler.photo_i += 1  # a proxima vez mostra a proxima foto
                 if on_frame:
                     on_frame(name, img)
         except requests.exceptions.RequestException as e:
@@ -1189,6 +1279,16 @@ def main():
             POMODORO.end_at = time.monotonic() + 14 * 60 + 23
             POMODORO.done = 1
         state["pomodoro"] = POMODORO.snapshot()
+        if "fotos" in screens:  # foto de exemplo (gradiente) so para a previa
+            import tempfile
+            demo = Image.new("RGB", (640, 400))
+            dd = ImageDraw.Draw(demo)
+            for x in range(640):
+                dd.line((x, 0, x, 400), fill=(30 + x // 4, 90, 200 - x // 5))
+            dd.ellipse((220, 100, 420, 300), fill=(255, 200, 60))
+            tmp = os.path.join(tempfile.gettempdir(), "demo_foto.png")
+            demo.save(tmp)
+            state["foto"] = {"path": tmp, "mode": "preencher", "i": 0, "n": 1}
         for name in screens:
             RENDERERS[name](state).save(f"preview_{name}.png")
             print(f"preview_{name}.png salvo")
