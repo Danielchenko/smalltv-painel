@@ -4,6 +4,8 @@ Painel para o **GeekMagic SmallTV** (modelo Ultra, ESP8266, tela 240×240) que m
 
 ![Janela do painel](docs/painel.png)
 
+> **Código aberto (licença MIT).** Qualquer pessoa pode baixar, usar, modificar e compartilhar este projeto, inclusive para fins comerciais, mantendo o aviso de copyright. Contribuições são bem-vindas: veja [Contribuindo](#contribuindo).
+
 ## Telas
 
 | Tela | O que mostra |
@@ -78,6 +80,20 @@ O firmware original do SmallTV Ultra expõe uma API HTTP local. O programa:
 - **Modelo:** pensado para o SmallTV **Ultra**. O SmallTV Pro (ESP32) tem comandos de tela diferentes e não foi considerado.
 - **Cotações:** vêm da AwesomeAPI (cache de ~1 min); o dólar neozelandês tem plano B no open.er-api.com, sem variação diária.
 - **Textos em japonês/coreano/chinês** dependem de fontes do Windows.
+
+## Contribuindo
+
+Ajustes e ideias de qualquer pessoa são bem-vindos:
+
+1. Baixe o código (**Code → Download ZIP**) ou faça um **fork** do repositório.
+2. Altere o que quiser: uma tela nova é só uma função em `smalltv_monitor.py` registrada em `RENDERERS`, mais uma linha em `LABELS` no painel. O `--preview` mostra o resultado sem precisar do aparelho.
+3. Abra um **Pull Request** ou uma **Issue** contando o que mudou ou o que não funcionou (diga o modelo do aparelho e a versão do Windows).
+
+Quem testar com um aparelho real, principalmente o SmallTV Pro (ESP32) e as telas *Tocando agora* e *GPU*, ajuda muito.
+
+## Licença
+
+[MIT](LICENSE). Este é um projeto independente e **não é afiliado nem endossado pela GeekMagic**; os nomes pertencem aos seus donos. As bibliotecas usadas (`psutil`, `Pillow`, `requests`, `pystray`, `winrt`) são instaladas à parte e mantêm as próprias licenças.
 
 ## Status dos testes
 
