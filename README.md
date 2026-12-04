@@ -18,7 +18,7 @@ Painel para o **GeekMagic SmallTV** (modelo Ultra, ESP8266, tela 240×240) que m
 | Internet e ping | Latência até o Google e até o seu roteador, histórico e falhas. **Se a conexão cair, vira alerta** e fica na tela até voltar |
 | Tempo de uso | Há quanto tempo o PC está ligado, tempo ligado hoje, tempo *ativo* hoje (sem ficar 5 min parado) e os últimos 7 dias |
 | Pomodoro | Foco (25 min) e pausas (5 / 15 min a cada 4 focos), com cor que muda perto do fim. Controlado por botões na janela |
-| Fotos | Suas próprias imagens (JPG, PNG, BMP, GIF, WEBP). O painel converte para 240×240 sozinho: *preencher* (corta as bordas) ou *mostrar inteira* (barras pretas). Aba **Fotos** na janela: adicionar, remover e abrir a pasta. **GIF e WEBP animados continuam animados**: são convertidos para GIF 240×240 (reduzindo quadros e cores se passar de ~700 KB). Ainda não validado no aparelho real |
+| Fotos | Suas próprias imagens (JPG, PNG, BMP, GIF, WEBP). O painel converte para 240×240 sozinho: *preencher* (corta as bordas) ou *mostrar inteira* (barras pretas). Aba **Fotos** na janela: adicionar, remover e abrir a pasta. **GIF e WEBP animados continuam animados**: são convertidos para GIF 240×240 (reduzindo quadros e cores se passar de ~200 KB). Ainda não validado no aparelho real |
 
 ![Telas](docs/telas.png)
 

@@ -879,7 +879,7 @@ def is_animated(path):
         return False
 
 
-GIF_MAX_BYTES = 700_000  # o aparelho tem pouca memoria: GIFs grandes travam
+GIF_MAX_BYTES = 200_000  # ~1 MB livres no aparelho (ESP8266): GIFs grandes sao recusados/travam
 _gif_cache = {}
 
 
@@ -897,7 +897,7 @@ def load_photo_gif(path, mode="preencher"):
             durations.append(max(40, int(frame.info.get("duration", 100) or 100)))
             frames.append(_fit_frame(frame.copy(), mode))
     data, step, colors = b"", 1, 256
-    for _ in range(8):  # tenta cada vez mais leve
+    for _ in range(24):  # tenta cada vez mais leve
         use = frames[::step]
         durs = [sum(durations[k:k + step]) for k in range(0, len(frames), step)]
         pal = [f.quantize(colors, dither=Image.NONE) for f in use]
@@ -907,10 +907,12 @@ def load_photo_gif(path, mode="preencher"):
         data = buf.getvalue()
         if len(data) <= GIF_MAX_BYTES:
             break
-        if colors > 64:
+        if colors > 32:
             colors //= 2
-        else:
+        elif step < len(frames):
             step += 1
+        else:
+            break
     _gif_cache.clear()  # guarda so o ultimo
     _gif_cache[key] = data
     return data
@@ -1143,6 +1145,10 @@ class Sampler:
         }
 
 
+class UploadRefused(Exception):
+    pass
+
+
 class SmallTV:
     def __init__(self, ip):
         self.base = f"http://{ip}"
@@ -1167,16 +1173,32 @@ class SmallTV:
         img.save(buf, "JPEG", quality=88)
         self.show_bytes(buf.getvalue(), FILENAME, "image/jpeg")
 
+    def free_space(self):
+        try:
+            return int(self.get("/space.json").json().get("free"))
+        except Exception:
+            return None
+
     def show_gif(self, data):
+        # sem espaco para a copia nova: apaga o GIF antigo antes de enviar
+        free = self.free_space()
+        if free is not None and free < len(data) + 150_000:
+            try:
+                self.get(f"/delete?file=/image/{GIF_FILENAME}")
+            except requests.exceptions.RequestException:
+                pass
+            time.sleep(0.3)
         self.show_bytes(data, GIF_FILENAME, "image/gif")
 
     def show_bytes(self, data, filename, mime):
         try:
-            self.session.post(
+            r = self.session.post(
                 f"{self.base}/doUpload?dir=/image/",
                 files={"file": (filename, io.BytesIO(data), mime)},
                 timeout=60,
             )
+            if "FAIL" in r.text[:20].upper():
+                raise UploadRefused(f"o aparelho recusou {filename} ({len(data) // 1024} KB)")
         except requests.exceptions.RequestException as e:
             # O firmware as vezes responde com cabecalhos duplicados, mas o
             # upload funciona; so relata erros de conexao de verdade.
@@ -1267,7 +1289,11 @@ def run_loop(ip, get_cfg, stop, log=print, on_frame=None):
                     except Exception as e:
                         log(f"GIF não pôde ser convertido ({e}); mostrando o 1º quadro.")
                 if gif:
-                    tv.show_gif(gif)
+                    try:
+                        tv.show_gif(gif)
+                    except UploadRefused as e:  # sem espaco/memoria: mostra o 1o quadro
+                        log(f"GIF não coube no aparelho ({e}); mostrando o 1º quadro.")
+                        tv.show(img)
                 else:
                     tv.show(img)
                 if name == "fotos":
